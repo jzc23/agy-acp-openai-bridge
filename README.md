@@ -24,7 +24,35 @@
 
 ---
 
-## 快速开始（本地部署）
+## 作为 Magpie 插件安装使用（推荐）
+
+本项目已按 [Magpie](https://usemagpie.ai) / OpenCode 官方 Provider 插件规范打包（`opencode.mjs` + `opencode2.mjs` + `magpie/plugin.mjs`），Provider ID 为 `agy-acp-bridge`（与社区 `agy-cli` 互不冲突）：
+
+- **模式 1（本机直连）**：插件宿主内直接运行 `SessionPool` + `agy acp`，**无需另开 `8770` 端口**，原生支持 `provider.models` 自动拉取模型与 `auth.usage` 官方 5h/周额度卡片；
+- **模式 2（远程桥接）**：若 `agy` 部署在另一台 VPS，也可在登录向导中填写 VPS 的私有桥接地址（如 `https://<VPS>.<tailnet>.ts.net:8443/v1`）与可选 `AGY_ACP_API_KEY`。
+
+### 安装命令
+
+```bash
+# 方式 A：直接从 GitHub 安装
+magpie plugin add github:jzc23/agy-acp-openai-bridge
+
+# 方式 B：从本地克隆目录安装
+magpie plugin add /path/to/agy-acp-openai-bridge
+
+# 登录/启用供应商（按提示选择本机直连或远程桥接）
+magpie plugin login agy-acp-bridge
+```
+
+如需打成 `.tgz` 插件压缩包分发，可在项目根目录运行：
+
+```bash
+npm run pack:magpie
+```
+
+---
+
+## 快速开始（独立本地 HTTP 部署）
 
 ### 1. 前置条件
 

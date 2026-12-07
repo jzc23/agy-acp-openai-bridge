@@ -11,10 +11,13 @@ function resolveDefaultAgyPath() {
     process.platform === 'win32'
       ? [
           process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe') : '',
+          process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Antigravity', 'bin', 'agy.exe') : '',
           path.join(os.homedir(), 'AppData', 'Local', 'agy', 'bin', 'agy.exe'),
+          path.join(os.homedir(), 'AppData', 'Local', 'Antigravity', 'bin', 'agy.exe'),
         ]
       : [
           path.join(os.homedir(), '.local', 'bin', 'agy'),
+          path.join(os.homedir(), '.agy', 'bin', 'agy'),
           '/usr/local/bin/agy',
           '/usr/bin/agy',
         ];

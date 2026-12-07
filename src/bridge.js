@@ -119,11 +119,14 @@ function parseUrl(rawUrl = '/') {
 }
 
 function isModelsRoute(pathname) {
-  return pathname === '/models' || pathname === '/v1/models';
+  return !pathname.startsWith('/admin/') && (pathname === '/models' || pathname.endsWith('/models'));
 }
 
 function isChatCompletionsRoute(pathname) {
-  return pathname === '/chat/completions' || pathname === '/v1/chat/completions';
+  return (
+    !pathname.startsWith('/admin/') &&
+    (pathname === '/chat/completions' || pathname.endsWith('/chat/completions'))
+  );
 }
 
 function timingSafeEqualString(a, b) {
@@ -322,11 +325,13 @@ export function createBridgeServer({
     // OpenAI 兼容接口
     if (method === 'GET' && isModelsRoute(pathname)) {
       const models = getModels();
+      const created = Math.floor(Date.now() / 1000);
       sendJson(res, 200, {
         object: 'list',
         data: models.map((id) => ({
           id,
           object: 'model',
+          created,
           owned_by: 'antigravity',
         })),
       });

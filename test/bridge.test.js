@@ -89,16 +89,22 @@ test('OpenAI /health, /v1/models, non-stream and stream /v1/chat/completions', a
     assert.equal(health.ok, true);
     assert.equal(health.authRequired, false);
 
-    // 3. Models endpoint + CORS
+    // 3. Models endpoint + CORS (including subpath /chat/completions/models compatibility)
     const modelsRes = await fetch(`${baseUrl}/v1/models`);
     assert.equal(modelsRes.status, 200);
     assert.equal(modelsRes.headers.get('access-control-allow-origin'), '*');
     const modelsJson = await modelsRes.json();
     assert.equal(modelsJson.object, 'list');
+    assert.equal(typeof modelsJson.data[0].created, 'number');
     assert.deepEqual(
       modelsJson.data.map((m) => m.id),
       ['gemini-4-neon-medium', 'claude-sonnet-5-5-medium'],
     );
+
+    const compatModelsRes = await fetch(`${baseUrl}/v1/chat/completions/models`);
+    assert.equal(compatModelsRes.status, 200);
+    const compatModelsJson = await compatModelsRes.json();
+    assert.equal(compatModelsJson.data.length, 2);
 
     // 4. Non-streaming chat completion
     const nonStreamRes = await fetch(`${baseUrl}/v1/chat/completions`, {

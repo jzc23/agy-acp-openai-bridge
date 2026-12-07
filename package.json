@@ -1,16 +1,52 @@
 {
   "name": "agy-acp-openai-bridge",
-  "version": "1.1.1",
-  "description": "Standalone zero-dependency local OpenAI-compatible API server bridging Google Antigravity CLI (agy acp) via official ACP stdio JSON-RPC, extracted from isomerpoi/sillytavern-agy-acp.",
+  "version": "1.2.0",
+  "description": "Magpie/OpenCode provider plugin and standalone zero-dependency local OpenAI-compatible bridge for Google Antigravity CLI (agy acp).",
   "type": "module",
-  "main": "server.js",
+  "main": "./opencode.mjs",
+  "exports": {
+    ".": "./opencode2.mjs",
+    "./server": "./server.js"
+  },
+  "bin": {
+    "agy-acp-openai-bridge": "./server.js"
+  },
+  "files": [
+    "opencode.mjs",
+    "opencode2.mjs",
+    "server.js",
+    "magpie",
+    "src",
+    "public",
+    "deploy",
+    ".env.example",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "opencode",
+    "opencode-plugin",
+    "antigravity",
+    "agy",
+    "acp",
+    "openai-compatible"
+  ],
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "pack:magpie": "npm pack"
   },
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jzc23/agy-acp-openai-bridge.git"
+  },
   "license": "MIT",
   "engines": {
     "node": ">=20.0.0"
+  },
+  "magpie": {
+    "maxConcurrency": 1
   }
 }
