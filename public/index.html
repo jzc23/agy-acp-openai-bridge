@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AGY ACP OpenAI Bridge 控制台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="title-row">
+        <div>
+          <h1>AGY ACP OpenAI Bridge</h1>
+          <p class="subtitle">独立本地 OpenAI 兼容接口（基于官方 agy acp 协议，强制绑定 127.0.0.1）</p>
+        </div>
+        <div id="header-badges" class="badges">
+          <span class="badge muted">连接中...</span>
+        </div>
+      </div>
+
+      <div class="endpoint-bar">
+        <span class="endpoint-label">OpenAI Base URL</span>
+        <code id="endpoint-url">http://127.0.0.1:8770/v1</code>
+        <button id="btn-copy-url" class="btn primary" type="button">复制地址</button>
+        <button id="btn-refresh-all" class="btn" type="button">刷新全部</button>
+      </div>
+    </header>
+
+    <section id="auth-box" class="card hidden">
+      <div class="card-head">
+        <h2>需要本地 API Key 鉴权</h2>
+      </div>
+      <p class="muted">服务端已配置 <code>AGY_ACP_API_KEY</code>，请输入密钥以加载管理面板与额度数据（仅缓存在当前浏览器会话中）。</p>
+      <div class="inline-form">
+        <input id="input-api-key" type="password" placeholder="输入 AGY_ACP_API_KEY" />
+        <button id="btn-save-key" class="btn primary" type="button">确认并连接</button>
+      </div>
+    </section>
+
+    <section id="warn-box" class="card warn-card hidden"></section>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-head">
+          <h2>官方实时剩余额度</h2>
+          <div class="card-actions">
+            <span id="quota-time" class="muted">等待查询</span>
+            <button id="btn-refresh-quota" class="btn primary" type="button">刷新额度</button>
+          </div>
+        </div>
+        <div id="quota-content" class="stack">
+          <p class="muted">通过官方 <code>agy --print /usage --output-format json</code> 查询（0 Token 消耗）。</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>会话与缓存统计</h2>
+          <div class="card-actions">
+            <button id="btn-reset-all" class="btn danger" type="button">重置全部会话</button>
+          </div>
+        </div>
+        <div id="stats-grid" class="stats-grid"></div>
+        <div id="sessions-list" class="stack"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>运行期参数（热生效）</h2>
+        </div>
+        <div class="config-list">
+          <label class="toggle-row">
+            <input id="cfg-wb-delta" type="checkbox" checked />
+            <span>增量补充新触发的动态设定/世界书段落</span>
+          </label>
+          <label class="toggle-row">
+            <input id="cfg-auto-rebuild" type="checkbox" />
+            <span>检测到前文变动时自动重建会话（深度注入预设建议保持关闭）</span>
+          </label>
+          <label class="toggle-row">
+            <input id="cfg-inline-errors" type="checkbox" checked />
+            <span>报错或工具被拦截时直接作为回复内容输出（避免客户端静默空回）</span>
+          </label>
+          <label class="toggle-row">
+            <input id="cfg-include-thoughts" type="checkbox" />
+            <span>将模型思考流（agent_thought_chunk）拼入正文输出</span>
+          </label>
+          <div class="timeout-row">
+            <span>单轮超时秒数（30~900）</span>
+            <div class="inline-form compact">
+              <input id="cfg-timeout" type="number" min="30" max="900" value="300" />
+              <button id="btn-save-timeout" class="btn" type="button">应用</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>可用模型与快速连通性测试</h2>
+          <div class="card-actions">
+            <button id="btn-refresh-models" class="btn" type="button">刷新模型</button>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="inline-form">
+            <select id="test-model"></select>
+            <button id="btn-send-test" class="btn primary" type="button">发送测试</button>
+          </div>
+          <input id="test-prompt" type="text" value="请用一句话回复：连接正常。" />
+          <pre id="test-output" class="output-box">点击「发送测试」可验证 /v1/chat/completions 流式响应。</pre>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

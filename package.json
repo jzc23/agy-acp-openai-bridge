@@ -1,0 +1,16 @@
+{
+  "name": "agy-acp-openai-bridge",
+  "version": "1.1.1",
+  "description": "Standalone zero-dependency local OpenAI-compatible API server bridging Google Antigravity CLI (agy acp) via official ACP stdio JSON-RPC, extracted from isomerpoi/sillytavern-agy-acp.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

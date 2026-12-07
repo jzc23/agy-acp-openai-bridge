@@ -1,0 +1,18 @@
+[Unit]
+Description=AGY ACP Standalone OpenAI-Compatible Bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 请将 <USER> 替换为你的普通 Linux 用户名（建议不要用 root）
+User=<USER>
+WorkingDirectory=/home/<USER>/agy-acp-openai-bridge
+Environment=NODE_ENV=production
+Environment=PATH=/home/<USER>/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node /home/<USER>/agy-acp-openai-bridge/server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
