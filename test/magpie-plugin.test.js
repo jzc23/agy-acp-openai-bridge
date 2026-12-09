@@ -21,6 +21,7 @@ test('Magpie / OpenCode 1.x and 2.x entry points conform to plugin host contract
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
   assert.equal(pkg.main, './opencode.mjs');
   assert.equal(pkg.exports['.'], './opencode2.mjs');
+  assert.equal(Object.hasOwn(pkg.exports, './server'), false, 'exports["./server"] must not shadow main opencode.mjs in Magpie');
 
   // OpenCode 1.x / Magpie plugin host contract
   assert.equal(opencodeV1.id, PROVIDER_ID);

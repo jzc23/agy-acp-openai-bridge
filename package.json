@@ -1,12 +1,11 @@
 {
   "name": "agy-acp-openai-bridge",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Magpie/OpenCode provider plugin and standalone zero-dependency local OpenAI-compatible bridge for Google Antigravity CLI (agy acp).",
   "type": "module",
   "main": "./opencode.mjs",
   "exports": {
-    ".": "./opencode2.mjs",
-    "./server": "./server.js"
+    ".": "./opencode2.mjs"
   },
   "bin": {
     "agy-acp-openai-bridge": "./server.js"
