@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createBridgeServer, detectOutputToolWrapper } from '../src/bridge.js';
-import { analyzeMessages, computeChatKey } from '../src/sessions.js';
+import { normalizeProxyUrl } from '../src/acp.js';
+import { createBridgeServer, detectOutputToolWrapper, humanizeAgyError } from '../src/bridge.js';
+import { analyzeMessages, computeChatKey, extractModelFamily } from '../src/sessions.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
@@ -226,4 +227,12 @@ test('tool wrapper detection and session message analysis work standalone', () =
   assert.equal(analyzed.userText, 'How are you?');
   assert.match(analyzed.systemPrompt, /You are a helpful assistant/);
   assert.match(analyzed.systemPrompt, /<prior_conversation_history>/);
+
+  // Upstream v1.1.12 helpers: model family lanes, proxy URL normalization, friendly error translation
+  assert.equal(extractModelFamily('gemini-4-neon-medium'), 'gemini-4-neon');
+  assert.equal(extractModelFamily('claude-sonnet-5-5-high'), 'claude-sonnet-5-5');
+  assert.equal(normalizeProxyUrl('127.0.0.1:7890'), 'http://127.0.0.1:7890');
+  assert.equal(normalizeProxyUrl('socks5://127.0.0.1:10808'), 'socks5://127.0.0.1:10808');
+  assert.match(humanizeAgyError(new Error('RESOURCE_EXHAUSTED 429')), /速率限制或模型额度见底/);
+  assert.match(humanizeAgyError(new Error('PROHIBITED_CONTENT')), /安全护甲/);
 });

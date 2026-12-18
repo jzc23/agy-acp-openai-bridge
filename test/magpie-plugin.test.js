@@ -116,10 +116,17 @@ test('local mode plugin loader executes streaming & non-streaming chat in-proces
       },
     );
 
-    const authResult = await hooks.auth.methods[0].authorize({ agyPath: '/custom/bin/agy' });
+    const authResult = await hooks.auth.methods[0].authorize({
+      agyPath: '/custom/bin/agy',
+      proxyUrl: '127.0.0.1:7890',
+    });
     assert.equal(authResult.type, 'success');
     const authObj = { type: 'api', key: authResult.key, metadata: authResult.metadata };
-    assert.deepEqual(parseStoredCredential(authObj), { mode: 'local', agyPath: '/custom/bin/agy' });
+    assert.deepEqual(parseStoredCredential(authObj), {
+      mode: 'local',
+      agyPath: '/custom/bin/agy',
+      proxyUrl: 'http://127.0.0.1:7890',
+    });
 
     // provider.models discovery
     const catalog = await hooks.provider.models({}, { auth: authObj });

@@ -6,6 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
+export function isAndroidPlatform() {
+  return (
+    process.platform === 'android' ||
+    Boolean(process.env.TERMUX_VERSION) ||
+    Boolean(process.env.ANDROID_ROOT && String(process.env.PREFIX || '').includes('com.termux'))
+  );
+}
+
 function resolveDefaultAgyPath() {
   const candidates =
     process.platform === 'win32'
@@ -18,6 +26,7 @@ function resolveDefaultAgyPath() {
       : [
           path.join(os.homedir(), '.local', 'bin', 'agy'),
           path.join(os.homedir(), '.agy', 'bin', 'agy'),
+          process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'agy') : '',
           '/usr/local/bin/agy',
           '/usr/bin/agy',
         ];
@@ -84,12 +93,77 @@ export function createLogger(logFilePath) {
 }
 
 /**
+ * 规范化用户填写的代理地址（兼容直接填 `127.0.0.1:7890` / `http://127.0.0.1:10808` / `socks5://127.0.0.1:10808`）。
+ * @param {string} raw
+ * @returns {string}
+ */
+export function normalizeProxyUrl(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  if (/^(https?|socks5h?|socks4a?):\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `http://${trimmed}`;
+}
+
+/**
+ * 为 `agy` 子进程构造专属环境变量（仅在显式配置了 `proxyUrl` 时注入，绝不污染酒馆主进程 `process.env` 或系统代理）。
+ * @param {string} [proxyUrl]
+ * @returns {NodeJS.ProcessEnv | undefined}
+ */
+export function buildAgyChildEnv(proxyUrl = '') {
+  const normalized = normalizeProxyUrl(proxyUrl);
+  const needAndroidTmp = isAndroidPlatform() && !process.env.TMPDIR;
+
+  if (!normalized && !needAndroidTmp) return undefined;
+
+  const childEnv = { ...process.env };
+
+  if (needAndroidTmp) {
+    const termuxTmp = process.env.PREFIX ? path.join(process.env.PREFIX, 'tmp') : os.tmpdir();
+    try {
+      fs.mkdirSync(termuxTmp, { recursive: true });
+    } catch {
+      // ignore
+    }
+    childEnv.TMPDIR = termuxTmp;
+    childEnv.TMP = termuxTmp;
+    childEnv.TEMP = termuxTmp;
+  }
+
+  if (normalized) {
+    const existingNoProxy = process.env.NO_PROXY || process.env.no_proxy || '';
+    const mustBypass = ['localhost', '127.0.0.1', '::1'];
+    const parts = existingNoProxy
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const host of mustBypass) {
+      if (!parts.includes(host)) parts.push(host);
+    }
+    const noProxy = parts.join(',');
+
+    childEnv.HTTP_PROXY = normalized;
+    childEnv.HTTPS_PROXY = normalized;
+    childEnv.ALL_PROXY = normalized;
+    childEnv.http_proxy = normalized;
+    childEnv.https_proxy = normalized;
+    childEnv.all_proxy = normalized;
+    childEnv.NO_PROXY = noProxy;
+    childEnv.no_proxy = noProxy;
+  }
+
+  return childEnv;
+}
+
+/**
  * 启动时调用一次 `agy models` 拉取可用模型列表，失败则回退到硬编码列表。
  * @param {string} agyPath
  * @param {(level: string, event: string, meta?: object) => void} [log]
+ * @param {string} [proxyUrl]
  * @returns {Promise<string[]>}
  */
-export async function fetchAgyModels(agyPath = DEFAULT_AGY_PATH, log = () => {}) {
+export async function fetchAgyModels(agyPath = DEFAULT_AGY_PATH, log = () => {}, proxyUrl = '') {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (models, source, extra = {}) => {
@@ -104,6 +178,7 @@ export async function fetchAgyModels(agyPath = DEFAULT_AGY_PATH, log = () => {})
       child = spawn(agyPath, ['models'], {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
+        env: buildAgyChildEnv(proxyUrl),
       });
     } catch (err) {
       log('WARN', 'models_fetch_spawn_failed', { error: err.message });
@@ -182,8 +257,9 @@ export async function fetchAgyModels(agyPath = DEFAULT_AGY_PATH, log = () => {})
  * 通过官方 CLI `agy --print /usage --output-format json` 获取当前账号实时剩余额度（零 Token 消耗，不读取任何凭据文件）。
  * @param {string} agyPath
  * @param {(level: string, event: string, meta?: object) => void} [log]
+ * @param {string} [proxyUrl]
  */
-export async function fetchAgyQuota(agyPath = DEFAULT_AGY_PATH, log = () => {}) {
+export async function fetchAgyQuota(agyPath = DEFAULT_AGY_PATH, log = () => {}, proxyUrl = '') {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (result) => {
@@ -197,6 +273,7 @@ export async function fetchAgyQuota(agyPath = DEFAULT_AGY_PATH, log = () => {}) 
       child = spawn(agyPath, ['--print', '/usage', '--output-format', 'json'], {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
+        env: buildAgyChildEnv(proxyUrl),
       });
     } catch (err) {
       log('WARN', 'quota_fetch_spawn_failed', { error: err.message });
@@ -380,6 +457,7 @@ export class AcpClient extends EventEmitter {
     this.chatKey = options.chatKey || 'unknown';
     this.includeThoughts = Boolean(options.includeThoughts);
     this.useSandbox = options.useSandbox !== false;
+    this.proxyUrl = normalizeProxyUrl(options.proxyUrl || '');
     this.log = options.log || (() => {});
 
     this.child = null;
@@ -395,6 +473,7 @@ export class AcpClient extends EventEmitter {
     this.availableModels = [];
     this.contextWindow = null;
     this.tier = null;
+    this.recentStderr = '';
     this.closed = false;
     this.closing = false;
   }
@@ -417,7 +496,9 @@ export class AcpClient extends EventEmitter {
   async start() {
     fs.mkdirSync(this.cwd, { recursive: true });
 
-    const args = ['acp', '--process-per-session'];
+    // SessionPool 已在 Node 层按单会话单进程隔离管理（1 AcpClient = 1 session），
+    // 直接使用单进程 `agy acp` 可彻底避免嵌套 `--process-per-session` 在安卓 Termux / 受限 Windows 下拉起二级 `--worker` 报错退出（-32603），并立省约 40%（~105MB/会话）内存占用。
+    const args = ['acp'];
     if (this.useSandbox) {
       args.push('--sandbox');
     }
@@ -426,10 +507,16 @@ export class AcpClient extends EventEmitter {
       cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      env: buildAgyChildEnv(this.proxyUrl),
     });
 
     const pid = this.child.pid;
-    this.log('INFO', 'acp_spawned', { chatKey: this.chatKey, pid, args });
+    this.log('INFO', 'acp_spawned', {
+      chatKey: this.chatKey,
+      pid,
+      args,
+      hasCustomProxy: Boolean(this.proxyUrl),
+    });
 
     this.child.stdout.setEncoding('utf8');
     this.child.stderr.setEncoding('utf8');
@@ -441,6 +528,8 @@ export class AcpClient extends EventEmitter {
     this.child.stderr.on('data', (chunk) => {
       const text = String(chunk).trim();
       if (text) {
+        this.recentStderr = (this.recentStderr ? `${this.recentStderr}\n${text}` : text).slice(-800);
+        this.activeTurn?.onStderr?.(text);
         this.log('WARN', 'acp_stderr', {
           chatKey: this.chatKey,
           pid,
@@ -457,7 +546,9 @@ export class AcpClient extends EventEmitter {
         error: err.message,
       });
       this.#rejectAllPending(new Error(`ACP process error: ${err.message}`));
-      this.emit('error', err);
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', err);
+      }
     });
 
     this.child.on('exit', (code, signal) => {
@@ -483,7 +574,7 @@ export class AcpClient extends EventEmitter {
           },
         },
       },
-      30_000,
+      45_000,
     );
 
     this.supportsSystemPromptAppend = Boolean(
@@ -527,7 +618,8 @@ export class AcpClient extends EventEmitter {
       };
     }
 
-    const result = await this.request('session/new', params, 60_000);
+    // 超大世界书卡 + 跨境代理冷启动可能耗时超过 60s，放宽至 120s
+    const result = await this.request('session/new', params, 120_000);
     if (!result?.sessionId) {
       throw new Error('ACP session/new did not return a sessionId');
     }
@@ -609,6 +701,7 @@ export class AcpClient extends EventEmitter {
     let fullText = '';
     let thoughtChars = 0;
     let permissionDeniedCount = 0;
+    let stderrHint = '';
     let timedOut = false;
     let aborted = false;
     let streamingStopped = false;
@@ -632,6 +725,11 @@ export class AcpClient extends EventEmitter {
       },
       onPermissionDenied: () => {
         permissionDeniedCount += 1;
+      },
+      onStderr: (line) => {
+        if (stderrHint.length < 600) {
+          stderrHint = stderrHint ? `${stderrHint}\n${line}` : line;
+        }
       },
     };
 
@@ -705,6 +803,7 @@ export class AcpClient extends EventEmitter {
           aborted,
           permissionDeniedCount,
           thoughtChars,
+          stderrHint: stderrHint.slice(0, 600),
         };
       }
 
@@ -717,7 +816,13 @@ export class AcpClient extends EventEmitter {
         aborted: false,
         permissionDeniedCount,
         thoughtChars,
+        stderrHint: stderrHint.slice(0, 600),
       };
+    } catch (err) {
+      if (stderrHint && err && typeof err.message === 'string' && !err.stderrHint) {
+        err.stderrHint = stderrHint.slice(0, 600);
+      }
+      throw err;
     } finally {
       if (turnTimer) clearTimeout(turnTimer);
       if (signal && onAbort) {
@@ -932,7 +1037,11 @@ export class AcpClient extends EventEmitter {
 
       if (Object.hasOwn(msg, 'error') && msg.error) {
         const errMsg = msg.error.message || JSON.stringify(msg.error);
-        entry.reject(new Error(`ACP RPC error (${entry.method}): ${errMsg}`));
+        const rpcErr = new Error(`ACP RPC error (${entry.method}): ${errMsg}`);
+        if (this.recentStderr) {
+          rpcErr.stderrHint = this.recentStderr;
+        }
+        entry.reject(rpcErr);
       } else {
         entry.resolve(msg.result);
       }

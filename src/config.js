@@ -1,8 +1,8 @@
-// 零依赖配置加载器：自动读取项目根目录 .env 并结合环境变量生成运行配置
+// 零依赖配置加载器：自动读取项目根目录 .env 与持久化的 runtime-config.json
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { DEFAULT_AGY_PATH } from './acp.js';
+import { DEFAULT_AGY_PATH, isAndroidPlatform, normalizeProxyUrl } from './acp.js';
 
 /**
  * 解析简单的 .env 文件，仅填充当前 process.env 中未设置的变量。
@@ -43,6 +43,35 @@ export function loadDotEnv(envFilePath) {
   }
 }
 
+export function loadPersistedRuntimeConfig(configFilePath) {
+  try {
+    if (!configFilePath || !fs.existsSync(configFilePath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePersistedRuntimeConfig(configFilePath, runtimeCfg, log = () => {}) {
+  if (!configFilePath) return;
+  try {
+    const payload = {
+      turnTimeoutSeconds: runtimeCfg.turnTimeoutSeconds,
+      includeThoughts: runtimeCfg.includeThoughts,
+      inlineErrors: runtimeCfg.inlineErrors,
+      autoRebuildOnRewind: runtimeCfg.autoRebuildOnRewind,
+      keepCacheOnReroll: runtimeCfg.keepCacheOnReroll,
+      autoRebuildOnEdit: runtimeCfg.autoRebuildOnEdit,
+      injectWorldbookDelta: runtimeCfg.injectWorldbookDelta,
+      proxyUrl: runtimeCfg.proxyUrl,
+    };
+    fs.writeFileSync(configFilePath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  } catch (err) {
+    log('WARN', 'persist_config_failed', { error: err.message });
+  }
+}
+
 function parseNumber(raw, fallback, min = -Infinity, max = Infinity) {
   const num = Number(raw);
   if (!Number.isFinite(num)) return fallback;
@@ -61,8 +90,19 @@ export function loadConfig(rootDir) {
   const agyPath = (process.env.AGY_ACP_BIN || '').trim() || DEFAULT_AGY_PATH;
   const apiKey = (process.env.AGY_ACP_API_KEY || '').trim();
   const idleMinutes = parseNumber(process.env.AGY_ACP_IDLE_MINUTES, 30, 1, 1440);
-  const turnTimeoutSeconds = parseNumber(process.env.AGY_ACP_TURN_TIMEOUT_SECONDS, 300, 30, 900);
+  const defaultTurnTimeout = parseNumber(process.env.AGY_ACP_TURN_TIMEOUT_SECONDS, 300, 30, 900);
   const heartbeatSeconds = parseNumber(process.env.AGY_ACP_HEARTBEAT_SECONDS, 10, 5, 120);
+  const defaultProxy = normalizeProxyUrl(process.env.AGY_ACP_PROXY || '');
+  const configFile = path.join(rootDir, 'runtime-config.json');
+  const saved = loadPersistedRuntimeConfig(configFile);
+
+  const explicitSandbox = process.env.AGY_ACP_SANDBOX;
+  const useSandbox =
+    explicitSandbox === '1'
+      ? true
+      : explicitSandbox === '0'
+        ? false
+        : !isAndroidPlatform();
 
   return {
     rootDir,
@@ -71,16 +111,41 @@ export function loadConfig(rootDir) {
     agyPath,
     apiKey,
     idleMinutes,
-    useSandbox: process.env.AGY_ACP_SANDBOX !== '0',
+    useSandbox,
     logFile: path.join(rootDir, 'agy-acp.log'),
+    configFile,
     workspacesRoot: path.join(rootDir, 'workspaces'),
     publicDir: path.join(rootDir, 'public'),
     runtime: {
-      turnTimeoutSeconds,
-      includeThoughts: process.env.AGY_ACP_INCLUDE_THOUGHTS === '1',
-      inlineErrors: process.env.AGY_ACP_INLINE_ERRORS !== '0',
-      autoRebuildOnEdit: process.env.AGY_ACP_AUTO_REBUILD === '1',
-      injectWorldbookDelta: process.env.AGY_ACP_WORLDBOOK_DELTA !== '0',
+      turnTimeoutSeconds:
+        typeof saved.turnTimeoutSeconds === 'number' && Number.isFinite(saved.turnTimeoutSeconds)
+          ? Math.max(30, Math.min(900, Math.round(saved.turnTimeoutSeconds)))
+          : defaultTurnTimeout,
+      includeThoughts:
+        typeof saved.includeThoughts === 'boolean'
+          ? saved.includeThoughts
+          : process.env.AGY_ACP_INCLUDE_THOUGHTS === '1',
+      inlineErrors:
+        typeof saved.inlineErrors === 'boolean'
+          ? saved.inlineErrors
+          : process.env.AGY_ACP_INLINE_ERRORS !== '0',
+      autoRebuildOnRewind:
+        typeof saved.autoRebuildOnRewind === 'boolean'
+          ? saved.autoRebuildOnRewind
+          : process.env.AGY_ACP_REWIND_REBUILD !== '0',
+      keepCacheOnReroll:
+        typeof saved.keepCacheOnReroll === 'boolean'
+          ? saved.keepCacheOnReroll
+          : process.env.AGY_ACP_KEEP_REROLL_CACHE === '1',
+      autoRebuildOnEdit:
+        typeof saved.autoRebuildOnEdit === 'boolean'
+          ? saved.autoRebuildOnEdit
+          : process.env.AGY_ACP_AUTO_REBUILD === '1',
+      injectWorldbookDelta:
+        typeof saved.injectWorldbookDelta === 'boolean'
+          ? saved.injectWorldbookDelta
+          : process.env.AGY_ACP_WORLDBOOK_DELTA !== '0',
+      proxyUrl: defaultProxy || normalizeProxyUrl(saved.proxyUrl || ''),
       heartbeatSeconds,
     },
   };

@@ -1,6 +1,6 @@
-# AGY ACP OpenAI Bridge（独立本地版）
+# AGY ACP OpenAI Bridge（独立本地版 / Magpie 插件）
 
-从 [isomerpoi/sillytavern-agy-acp](https://github.com/isomerpoi/sillytavern-agy-acp)（v1.1.1，MIT）抽离而成的**完全独立、零第三方依赖**本地服务：脱离 SillyTavern 运行，通过 Google Antigravity CLI（`agy`）官方内置 **ACP（Agent Client Protocol）** stdio JSON-RPC 协议，在本机暴露标准 **OpenAI 兼容接口**（`http://127.0.0.1:8770/v1`）与内置本地 Web 控制台（`http://127.0.0.1:8770/`）。
+从 [isomerpoi/sillytavern-agy-acp](https://github.com/isomerpoi/sillytavern-agy-acp)（已同步至上游 **`v1.1.12`**，MIT）抽离而成的**完全独立、零第三方依赖**本地服务与 **Magpie / OpenCode Provider 插件**：脱离 SillyTavern 运行，通过 Google Antigravity CLI（`agy`）官方内置 **ACP（Agent Client Protocol）** stdio JSON-RPC 协议，在本机暴露标准 **OpenAI 兼容接口**（`http://127.0.0.1:8770/v1`）与内置本地 Web 控制台（`http://127.0.0.1:8770/`）。
 
 可用于任何支持自定义 OpenAI 接口的客户端：**TauriTavern、Cherry Studio、Chatbox、Open WebUI、SillyTavern、OpenAI Python/Node SDK** 等。
 
@@ -19,7 +19,12 @@
   - `POST /v1/chat/completions`（支持流式 SSE + 10 秒空包心跳防断连、非流式、单字符串输出封装 `tool_calls` 兼容）
   - `GET /health`（健康检查）
   - 内置 CORS 支持与可选本地 `AGY_ACP_API_KEY` Bearer 鉴权
-- **有状态会话池与 KV 缓存复用**：按对话指纹复用 ACP `sessionId`、动态段落增量注入、全局单账号串行队列、空闲自动回收与子进程树清理。
+- **有状态会话池与深度 KV 缓存优化（同步上游 `v1.1.12`）**：
+  - 单进程 `agy acp` 架构（移除冗余二级 `--process-per-session` worker，省 ~40% 内存并修复 `-32603` 退出问题）；
+  - 按**模型家族**拆分独立缓存通道，临时切模型救场不毁主模型缓存；
+  - 支持多锚点楼层匹配、滑动窗口隐藏保缓存、两阶段无损动态世界书与 Markdown 表格行级增量；
+  - 删楼/撤回/新开对话自动重建会话（`autoRebuildOnRewind`）+ 可选保缓存 Re-Roll（`keepCacheOnReroll`）；
+  - 子进程级代理支持（`AGY_ACP_PROXY` / 面板热改并持久化到 `runtime-config.json`）与友好中文排错提示。
 - **自带独立 Web 控制台（`http://127.0.0.1:8770/`）**：脱离酒馆也能直接在浏览器查看官方 5h / 每周剩余额度（0 Token 消耗）、缓存命中率、活跃会话管理、运行期热调参和在线流式连通性测试。
 
 ---
@@ -139,14 +144,17 @@ curl http://127.0.0.1:8770/v1/chat/completions \
 | `AGY_ACP_PORT` | `8770` | 本地回环监听端口（强制仅绑定 `127.0.0.1`） |
 | `AGY_ACP_API_KEY` | 空 | 可选本地鉴权密钥，设置后 `/v1/*` 与 `/admin/*` 需携带 `Authorization: Bearer <KEY>` |
 | `AGY_ACP_BIN` | 自动探测 | 自定义 `agy` 可执行文件路径 |
+| `AGY_ACP_PROXY` | 空 | 可选 `agy` 子进程专属代理（如 `127.0.0.1:7890` / `socks5://...`），也可在面板热修改 |
 | `AGY_ACP_IDLE_MINUTES` | `30` | 会话空闲自动回收分钟数 |
 | `AGY_ACP_TURN_TIMEOUT_SECONDS` | `300` | 单轮生成超时秒数（30~900） |
 | `AGY_ACP_HEARTBEAT_SECONDS` | `10` | 流式 SSE 空包心跳间隔秒数（最小 5） |
 | `AGY_ACP_INCLUDE_THOUGHTS` | `0` | 设为 `1` 将思考流拼入正文 |
-| `AGY_ACP_INLINE_ERRORS` | `1` | 设为 `0` 关闭内联报错（改为返回 HTTP 502） |
-| `AGY_ACP_AUTO_REBUILD` | `0` | 设为 `1` 在检测到前文修改时自动销毁重建会话 |
-| `AGY_ACP_WORLDBOOK_DELTA` | `1` | 设为 `0` 关闭新增动态设定/世界书段落增量注入 |
-| `AGY_ACP_SANDBOX` | `1` | 设为 `0` 关闭 `agy acp` 的 `--sandbox` 参数 |
+| `AGY_ACP_INLINE_ERRORS` | `1` | 设为 `0` 关闭内联中文报错（改为返回 HTTP 502） |
+| `AGY_ACP_REWIND_REBUILD` | `1` | 删楼/撤回改词/新开对话时间线回退时自动重建会话 |
+| `AGY_ACP_KEEP_REROLL_CACHE` | `0` | 设为 `1` 开启纯重 Roll 保缓存省额度模式 |
+| `AGY_ACP_AUTO_REBUILD` | `0` | 设为 `1` 在检测到任意前文微变时强制销毁重建会话 |
+| `AGY_ACP_WORLDBOOK_DELTA` | `1` | 设为 `0` 关闭动态世界书与 Markdown 表格行级增量注入 |
+| `AGY_ACP_SANDBOX` | 自动判定 | 设为 `0` 关闭 `agy acp --sandbox`（Android/Termux 默认自动关闭） |
 
 ---
 

@@ -72,20 +72,35 @@
         <div class="config-list">
           <label class="toggle-row">
             <input id="cfg-wb-delta" type="checkbox" checked />
-            <span>增量补充新触发的动态设定/世界书段落</span>
+            <span>增量补充新触发的动态设定/世界书与 Markdown 表格行级增量（两阶段无损提交）</span>
+          </label>
+          <label class="toggle-row">
+            <input id="cfg-rewind-rebuild" type="checkbox" checked />
+            <span>删楼 / 撤回改词 / 新开对话时自动重建会话（不误杀正向续聊缓存）</span>
+          </label>
+          <label class="toggle-row">
+            <input id="cfg-keep-reroll-cache" type="checkbox" />
+            <span>纯重 Roll 保缓存省额度模式（不销毁会话，附带作废上一版草稿指令继续吃缓存）</span>
           </label>
           <label class="toggle-row">
             <input id="cfg-auto-rebuild" type="checkbox" />
-            <span>检测到前文变动时自动重建会话（深度注入预设建议保持关闭）</span>
+            <span>检测到任意前文微变即强制重建会话（深度注入预设建议保持关闭）</span>
           </label>
           <label class="toggle-row">
             <input id="cfg-inline-errors" type="checkbox" checked />
-            <span>报错或工具被拦截时直接作为回复内容输出（避免客户端静默空回）</span>
+            <span>报错或工具被拦截时输出友好中文排错提示（避免客户端静默空回）</span>
           </label>
           <label class="toggle-row">
             <input id="cfg-include-thoughts" type="checkbox" />
             <span>将模型思考流（agent_thought_chunk）拼入正文输出</span>
           </label>
+          <div class="timeout-row">
+            <span>AGY 子进程代理地址（留空直连）</span>
+            <div class="inline-form">
+              <input id="cfg-proxy-url" type="text" placeholder="如 127.0.0.1:7890" />
+              <button id="btn-save-proxy" class="btn" type="button">应用</button>
+            </div>
+          </div>
           <div class="timeout-row">
             <span>单轮超时秒数（30~900）</span>
             <div class="inline-form compact">

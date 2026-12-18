@@ -101,8 +101,9 @@
     }
 
     const tierName = lastStatus.tier?.name || lastQuota?.tier?.name || '';
+    const upstreamTag = lastStatus.upstreamVersion ? ` (上游 v${escapeHtml(lastStatus.upstreamVersion)})` : '';
     badges.innerHTML =
-      `<span class="badge ok">在线 v${escapeHtml(lastStatus.version)}</span>` +
+      `<span class="badge ok">在线 v${escapeHtml(lastStatus.version)}${upstreamTag}</span>` +
       (lastStatus.authRequired ? '<span class="badge">API Key 已启用</span>' : '') +
       (tierName ? `<span class="badge tier">${escapeHtml(tierName)}</span>` : '');
 
@@ -168,11 +169,12 @@
           const ctxUsed = s.contextWindow?.used ?? 0;
           const ctxSize = s.contextWindow?.size ?? 0;
           const ctxTxt = ctxSize > 0 ? `${formatNumber(ctxUsed)} / ${formatNumber(ctxSize)}` : '--';
+          const familyTxt = s.modelFamily ? ` · 通道: ${escapeHtml(s.modelFamily)}` : '';
           return `
             <div class="session-item">
               <div>
                 <div><strong>${escapeHtml(s.model || 'default')}</strong> · ${s.turnCount} 轮 ${s.busy ? '(生成中)' : ''}</div>
-                <div class="muted">key: ${escapeHtml(s.chatKey)} · 上下文: ${ctxTxt}</div>
+                <div class="muted">key: ${escapeHtml(s.chatKey)}${familyTxt} · 上下文: ${ctxTxt}</div>
               </div>
               <button class="btn danger btn-close-one" data-key="${escapeHtml(s.chatKey)}" type="button">关闭</button>
             </div>
@@ -188,9 +190,14 @@
     // 运行期配置同步
     const cfg = lastStatus.config || {};
     $('cfg-wb-delta').checked = cfg.injectWorldbookDelta !== false;
+    $('cfg-rewind-rebuild').checked = cfg.autoRebuildOnRewind !== false;
+    $('cfg-keep-reroll-cache').checked = Boolean(cfg.keepCacheOnReroll);
     $('cfg-auto-rebuild').checked = Boolean(cfg.autoRebuildOnEdit);
     $('cfg-inline-errors').checked = cfg.inlineErrors !== false;
     $('cfg-include-thoughts').checked = Boolean(cfg.includeThoughts);
+    if (document.activeElement !== $('cfg-proxy-url')) {
+      $('cfg-proxy-url').value = String(cfg.proxyUrl || '');
+    }
     if (document.activeElement !== $('cfg-timeout')) {
       $('cfg-timeout').value = String(cfg.turnTimeoutSeconds ?? 300);
     }
@@ -427,9 +434,15 @@
   });
 
   $('cfg-wb-delta')?.addEventListener('change', (e) => updateConfig({ injectWorldbookDelta: e.target.checked }));
+  $('cfg-rewind-rebuild')?.addEventListener('change', (e) => updateConfig({ autoRebuildOnRewind: e.target.checked }));
+  $('cfg-keep-reroll-cache')?.addEventListener('change', (e) => updateConfig({ keepCacheOnReroll: e.target.checked }));
   $('cfg-auto-rebuild')?.addEventListener('change', (e) => updateConfig({ autoRebuildOnEdit: e.target.checked }));
   $('cfg-inline-errors')?.addEventListener('change', (e) => updateConfig({ inlineErrors: e.target.checked }));
   $('cfg-include-thoughts')?.addEventListener('change', (e) => updateConfig({ includeThoughts: e.target.checked }));
+  $('btn-save-proxy')?.addEventListener('click', () => {
+    const val = String($('cfg-proxy-url')?.value || '').trim();
+    updateConfig({ proxyUrl: val });
+  });
   $('btn-save-timeout')?.addEventListener('click', () => {
     const val = Number($('cfg-timeout').value || 300);
     updateConfig({ turnTimeoutSeconds: val });

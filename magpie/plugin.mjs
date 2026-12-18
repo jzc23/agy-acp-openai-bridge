@@ -1,5 +1,5 @@
-// Magpie / OpenCode Provider 插件主实现：
-// 1) 本机直连模式：在 Magpie 插件宿主内直接运行 SessionPool + agy acp，无需额外监听 8770 端口；
+// Magpie / OpenCode Provider 插件主实现（已整合上游 v1.1.12 全部核心升级）：
+// 1) 本机直连模式：在 Magpie 插件宿主内直接运行 SessionPool + 单进程 agy acp，无需额外监听 8770 端口；
 // 2) 远程桥接模式：对接已部署的独立 agy-acp-openai-bridge HTTP 端点（如 VPS + Tailscale Serve）。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,8 +12,15 @@ import {
   FALLBACK_MODELS,
   fetchAgyModels,
   fetchAgyQuota,
+  isAndroidPlatform,
+  normalizeProxyUrl,
 } from '../src/acp.js';
-import { detectOutputToolWrapper } from '../src/bridge.js';
+import {
+  buildEmptyReplyNotice,
+  buildTimeoutTailNotice,
+  detectOutputToolWrapper,
+  humanizeAgyError,
+} from '../src/bridge.js';
 import { SessionPool } from '../src/sessions.js';
 
 export const PROVIDER_ID = 'agy-acp-bridge';
@@ -30,16 +37,6 @@ function escapeJsonStringFragment(text) {
 
 function encodeSseFrame(dataObj) {
   return `data: ${JSON.stringify(dataObj)}\n\n`;
-}
-
-function buildEmptyReplyNotice(result) {
-  if (result.permissionDeniedCount > 0) {
-    return `[AGY ACP 提示] 本轮模型尝试调用内置工具（已被安全策略拦截 ${result.permissionDeniedCount} 次）且未输出正文。如客户端开启了函数调用，请关闭非必要工具后重试。`;
-  }
-  if (result.thoughtChars > 0) {
-    return '[AGY ACP 提示] 本轮模型仅输出了思考过程而未输出正文。可尝试重生成或开启 AGY_ACP_INCLUDE_THOUGHTS=1。';
-  }
-  return '';
 }
 
 /**
@@ -68,9 +65,14 @@ export function parseStoredCredential(auth) {
   if (rawKey.startsWith(LOCAL_KEY_PREFIX)) {
     try {
       const parsed = JSON.parse(rawKey.slice(LOCAL_KEY_PREFIX.length));
+      const agyPath =
+        String(parsed?.agyPath || meta.agyPath || process.env.AGY_ACP_BIN || DEFAULT_AGY_PATH).trim() ||
+        DEFAULT_AGY_PATH;
+      const proxyUrl = normalizeProxyUrl(parsed?.proxyUrl || meta.proxyUrl || process.env.AGY_ACP_PROXY || '');
       return {
         mode: 'local',
-        agyPath: String(parsed?.agyPath || meta.agyPath || process.env.AGY_ACP_BIN || DEFAULT_AGY_PATH).trim() || DEFAULT_AGY_PATH,
+        agyPath,
+        ...(proxyUrl ? { proxyUrl } : {}),
       };
     } catch {
       // fall through
@@ -85,9 +87,13 @@ export function parseStoredCredential(auth) {
     };
   }
 
+  const agyPath =
+    String(meta.agyPath || process.env.AGY_ACP_BIN || DEFAULT_AGY_PATH).trim() || DEFAULT_AGY_PATH;
+  const proxyUrl = normalizeProxyUrl(meta.proxyUrl || process.env.AGY_ACP_PROXY || '');
   return {
     mode: 'local',
-    agyPath: String(meta.agyPath || process.env.AGY_ACP_BIN || DEFAULT_AGY_PATH).trim() || DEFAULT_AGY_PATH,
+    agyPath,
+    ...(proxyUrl ? { proxyUrl } : {}),
   };
 }
 
@@ -386,9 +392,13 @@ export async function executeInProcessChatCompletion(body, signal, {
           .then((result) => {
             if (closed || abortController.signal.aborted) return;
 
-            if (emittedTextChars === 0 && inlineErrors) {
-              const notice = buildEmptyReplyNotice(result);
-              if (notice) emitDelta(notice);
+            if (inlineErrors) {
+              if (emittedTextChars === 0) {
+                const notice = buildEmptyReplyNotice(result);
+                if (notice) emitDelta(notice);
+              } else if (result.timedOut) {
+                emitDelta(buildTimeoutTailNotice());
+              }
             }
 
             if (toolWrapper) {
@@ -431,7 +441,8 @@ export async function executeInProcessChatCompletion(body, signal, {
             log('ERROR', 'magpie_stream_error', { model, error: err.message });
             if (closed || abortController.signal.aborted) return;
             if (inlineErrors) {
-              emitDelta(`\n\n[AGY ACP 错误] ${err.message}`);
+              const friendly = humanizeAgyError(err);
+              emitDelta(emittedTextChars > 0 ? `\n\n${friendly}` : friendly);
               if (toolWrapper) {
                 safeEnqueue(
                   encodeSseFrame({
@@ -501,9 +512,13 @@ export async function executeInProcessChatCompletion(body, signal, {
     });
 
     let finalText = result.text || '';
-    if (!finalText.trim() && inlineErrors) {
-      const notice = buildEmptyReplyNotice(result);
-      if (notice) finalText = notice;
+    if (inlineErrors) {
+      if (!finalText.trim()) {
+        const notice = buildEmptyReplyNotice(result);
+        if (notice) finalText = notice;
+      } else if (result.timedOut) {
+        finalText += buildTimeoutTailNotice();
+      }
     }
 
     const promptTokens = result.usage?.inputTokens ?? 0;
@@ -559,7 +574,7 @@ export async function executeInProcessChatCompletion(body, signal, {
         choices: [
           {
             index: 0,
-            message: { role: 'assistant', content: `[AGY ACP 错误] ${err.message}` },
+            message: { role: 'assistant', content: humanizeAgyError(err) },
             finish_reason: 'stop',
           },
         ],
@@ -585,26 +600,39 @@ export async function AgyAcpBridgePlugin(input = {}, options = {}) {
   let lastLocalModels = [...FALLBACK_MODELS];
   let lastLocalModelsIsFallback = true;
 
-  function getPoolFor(agyPath) {
+  function getPoolFor(agyPath, proxyUrl = '') {
     const resolved = String(agyPath || DEFAULT_AGY_PATH).trim() || DEFAULT_AGY_PATH;
-    if (pools.has(resolved)) return pools.get(resolved);
+    const normalizedProxy = normalizeProxyUrl(proxyUrl || process.env.AGY_ACP_PROXY || '');
+    const poolKey = `${resolved}\0${normalizedProxy}`;
+    if (pools.has(poolKey)) return pools.get(poolKey);
 
-    const keyHash = crypto.createHash('sha256').update(resolved).digest('hex').slice(0, 10);
+    const keyHash = crypto.createHash('sha256').update(poolKey).digest('hex').slice(0, 10);
+    const explicitSandbox = process.env.AGY_ACP_SANDBOX;
+    const useSandbox =
+      explicitSandbox === '1'
+        ? true
+        : explicitSandbox === '0'
+          ? false
+          : !isAndroidPlatform();
+
     const pool = options.createSessionPool
-      ? options.createSessionPool({ agyPath: resolved, log })
+      ? options.createSessionPool({ agyPath: resolved, proxyUrl: normalizedProxy, log })
       : new SessionPool({
           agyPath: resolved,
           workspacesRoot: path.join(stateDir, 'workspaces', keyHash),
           idleTimeoutMs: Math.max(1, Number(process.env.AGY_ACP_IDLE_MINUTES || 30)) * 60 * 1000,
           turnTimeoutMs: Math.max(30, Number(process.env.AGY_ACP_TURN_TIMEOUT_SECONDS || 300)) * 1000,
           includeThoughts: process.env.AGY_ACP_INCLUDE_THOUGHTS === '1',
+          autoRebuildOnRewind: process.env.AGY_ACP_REWIND_REBUILD !== '0',
+          keepCacheOnReroll: process.env.AGY_ACP_KEEP_REROLL_CACHE === '1',
           autoRebuildOnEdit: process.env.AGY_ACP_AUTO_REBUILD === '1',
           injectWorldbookDelta: process.env.AGY_ACP_WORLDBOOK_DELTA !== '0',
-          useSandbox: process.env.AGY_ACP_SANDBOX !== '0',
+          proxyUrl: normalizedProxy,
+          useSandbox,
           log,
         });
 
-    pools.set(resolved, pool);
+    pools.set(poolKey, pool);
     return pool;
   }
 
@@ -656,13 +684,25 @@ export async function AgyAcpBridgePlugin(input = {}, options = {}) {
               placeholder: DEFAULT_AGY_PATH,
               required: false,
             },
+            {
+              key: 'proxyUrl',
+              type: 'text',
+              message: 'AGY 子进程代理地址（可选，如 127.0.0.1:7890，留空直连或走环境默认）',
+              placeholder: '',
+              required: false,
+            },
           ],
           async authorize(inputs = {}) {
             const agyPath = String(inputs?.agyPath || '').trim();
+            const proxyUrl = normalizeProxyUrl(inputs?.proxyUrl || '');
             return {
               type: 'success',
-              key: `${LOCAL_KEY_PREFIX}${JSON.stringify({ agyPath })}`,
-              metadata: { mode: 'local', ...(agyPath ? { agyPath } : {}) },
+              key: `${LOCAL_KEY_PREFIX}${JSON.stringify({ agyPath, ...(proxyUrl ? { proxyUrl } : {}) })}`,
+              metadata: {
+                mode: 'local',
+                ...(agyPath ? { agyPath } : {}),
+                ...(proxyUrl ? { proxyUrl } : {}),
+              },
             };
           },
         },
@@ -731,7 +771,7 @@ export async function AgyAcpBridgePlugin(input = {}, options = {}) {
           };
         }
 
-        const pool = getPoolFor(cred.agyPath);
+        const pool = getPoolFor(cred.agyPath, cred.proxyUrl);
         return {
           baseURL: VIRTUAL_LOCAL_BASE_URL,
           apiKey: 'local-agy-acp',
@@ -795,8 +835,8 @@ export async function AgyAcpBridgePlugin(input = {}, options = {}) {
           }
         }
 
-        const pool = getPoolFor(cred.agyPath);
-        const snapshot = await fetchQuotaImpl(cred.agyPath, log);
+        const pool = getPoolFor(cred.agyPath, cred.proxyUrl);
+        const snapshot = await fetchQuotaImpl(cred.agyPath, log, cred.proxyUrl || '');
         return formatMagpieUsage(snapshot, pool.latestTier?.name || '');
       },
     },
@@ -821,7 +861,7 @@ export async function AgyAcpBridgePlugin(input = {}, options = {}) {
         let isFallback = false;
         let ids;
         try {
-          ids = await fetchModelsImpl(cred.agyPath, log);
+          ids = await fetchModelsImpl(cred.agyPath, log, cred.proxyUrl || '');
           if (
             ids.length === FALLBACK_MODELS.length &&
             ids.every((m, idx) => m === FALLBACK_MODELS[idx])

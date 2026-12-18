@@ -1,4 +1,5 @@
-// 独立本地 OpenAI 兼容服务入口（完全脱离 SillyTavern）
+#!/usr/bin/env node
+// 独立本地 OpenAI 兼容服务入口（完全脱离 SillyTavern，已整合上游 v1.1.12 全部核心升级）
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -7,12 +8,14 @@ import {
   FALLBACK_MODELS,
   fetchAgyModels,
   fetchAgyQuota,
+  normalizeProxyUrl,
 } from './src/acp.js';
 import { createBridgeServer } from './src/bridge.js';
-import { loadConfig } from './src/config.js';
+import { loadConfig, savePersistedRuntimeConfig } from './src/config.js';
 import { SessionPool } from './src/sessions.js';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.3.0';
+const UPSTREAM_VERSION = '1.1.12';
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const QUOTA_AUTO_TTL_MS = 5 * 60 * 1000;
 const QUOTA_MIN_COOLDOWN_MS = 15 * 1000;
@@ -35,7 +38,7 @@ export async function startStandaloneServer(overrides = {}) {
   const startedAt = new Date().toISOString();
 
   async function refreshModels() {
-    const models = await fetchAgyModels(config.agyPath, log);
+    const models = await fetchAgyModels(config.agyPath, log, runtimeConfig.proxyUrl);
     cachedModels = models;
     return { ok: true, count: cachedModels.length, models: cachedModels };
   }
@@ -59,7 +62,7 @@ export async function startStandaloneServer(overrides = {}) {
     }
 
     if (!quotaInFlight) {
-      quotaInFlight = fetchAgyQuota(config.agyPath, log)
+      quotaInFlight = fetchAgyQuota(config.agyPath, log, runtimeConfig.proxyUrl)
         .then((res) => {
           if (res.ok || !quotaCache) {
             quotaCache = res;
@@ -84,8 +87,11 @@ export async function startStandaloneServer(overrides = {}) {
     idleTimeoutMs: Math.max(1, config.idleMinutes) * 60 * 1000,
     turnTimeoutMs: runtimeConfig.turnTimeoutSeconds * 1000,
     includeThoughts: runtimeConfig.includeThoughts,
+    autoRebuildOnRewind: runtimeConfig.autoRebuildOnRewind,
+    keepCacheOnReroll: runtimeConfig.keepCacheOnReroll,
     autoRebuildOnEdit: runtimeConfig.autoRebuildOnEdit,
     injectWorldbookDelta: runtimeConfig.injectWorldbookDelta,
+    proxyUrl: runtimeConfig.proxyUrl,
     useSandbox: config.useSandbox,
     log,
   });
@@ -97,6 +103,7 @@ export async function startStandaloneServer(overrides = {}) {
       return {
         app: 'agy-acp-openai-bridge',
         version: APP_VERSION,
+        upstreamVersion: UPSTREAM_VERSION,
         ok: true,
         running: true,
         startedAt,
@@ -136,6 +143,8 @@ export async function startStandaloneServer(overrides = {}) {
     },
 
     async updateConfig(body = {}) {
+      const prevProxy = runtimeConfig.proxyUrl;
+
       if (typeof body.turnTimeoutSeconds === 'number' && Number.isFinite(body.turnTimeoutSeconds)) {
         runtimeConfig.turnTimeoutSeconds = Math.max(30, Math.min(900, Math.round(body.turnTimeoutSeconds)));
       }
@@ -145,19 +154,41 @@ export async function startStandaloneServer(overrides = {}) {
       if (typeof body.inlineErrors === 'boolean') {
         runtimeConfig.inlineErrors = body.inlineErrors;
       }
+      if (typeof body.autoRebuildOnRewind === 'boolean') {
+        runtimeConfig.autoRebuildOnRewind = body.autoRebuildOnRewind;
+      }
+      if (typeof body.keepCacheOnReroll === 'boolean') {
+        runtimeConfig.keepCacheOnReroll = body.keepCacheOnReroll;
+      }
       if (typeof body.autoRebuildOnEdit === 'boolean') {
         runtimeConfig.autoRebuildOnEdit = body.autoRebuildOnEdit;
       }
       if (typeof body.injectWorldbookDelta === 'boolean') {
         runtimeConfig.injectWorldbookDelta = body.injectWorldbookDelta;
       }
+      if (typeof body.proxyUrl === 'string') {
+        runtimeConfig.proxyUrl = normalizeProxyUrl(body.proxyUrl);
+      }
 
       sessionPool.updateConfig({
         turnTimeoutSeconds: runtimeConfig.turnTimeoutSeconds,
         includeThoughts: runtimeConfig.includeThoughts,
+        autoRebuildOnRewind: runtimeConfig.autoRebuildOnRewind,
+        keepCacheOnReroll: runtimeConfig.keepCacheOnReroll,
         autoRebuildOnEdit: runtimeConfig.autoRebuildOnEdit,
         injectWorldbookDelta: runtimeConfig.injectWorldbookDelta,
+        proxyUrl: runtimeConfig.proxyUrl,
       });
+
+      if (!overrides.skipPersistConfig) {
+        savePersistedRuntimeConfig(config.configFile, runtimeConfig, log);
+      }
+
+      if (runtimeConfig.proxyUrl !== prevProxy && !overrides.skipInitialCliProbes) {
+        quotaFetchedAtMs = 0;
+        refreshModels().catch(() => {});
+        getQuotaSnapshot({ force: true }).catch(() => {});
+      }
 
       return { ok: true, config: { ...runtimeConfig } };
     },
@@ -216,7 +247,7 @@ const isDirectRun =
 if (isDirectRun) {
   try {
     const instance = await startStandaloneServer();
-    console.log(`[agy-acp-bridge] v${APP_VERSION} running`);
+    console.log(`[agy-acp-bridge] v${APP_VERSION} (upstream v${UPSTREAM_VERSION}) running`);
     console.log(`  OpenAI Base URL : http://${instance.host}:${instance.port}/v1`);
     console.log(`  Web Console     : http://${instance.host}:${instance.port}/`);
     console.log(`  Health Check    : http://${instance.host}:${instance.port}/health`);
